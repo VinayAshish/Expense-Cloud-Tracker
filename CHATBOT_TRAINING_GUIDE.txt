@@ -1,0 +1,571 @@
+================================================================================
+EXPENSE TRACKER - CHATBOT LLM TRAINING & INTEGRATION GUIDE
+================================================================================
+
+FILE LOCATION: app/dashboard/chatbot/page.tsx
+
+================================================================================
+1. OVERVIEW
+================================================================================
+
+The chatbot interface currently uses static responses (demo mode). This guide
+explains how to train and integrate a real LLM (Large Language Model) to
+provide intelligent responses about expenses, budgeting, and financial advice.
+
+Current Implementation: Demo responses (hard-coded)
+Target Implementation: Real LLM integration with context awareness
+
+================================================================================
+2. LLM PROVIDER OPTIONS
+================================================================================
+
+A. OPENAI GPT-4 (Recommended for best quality)
+   - Cost: $0.03 per 1K tokens input, $0.06 per 1K tokens output
+   - Speed: Fast
+   - Accuracy: Excellent
+   - Setup: npm install openai
+
+B. ANTHROPIC CLAUDE 3
+   - Cost: $0.003 per 1K tokens input, $0.015 per 1K tokens output
+   - Speed: Very Fast
+   - Accuracy: Excellent
+   - Setup: npm install @anthropic-ai/sdk
+
+C. GROQ (Fastest & Cheapest)
+   - Cost: Free tier available
+   - Speed: Extremely fast (50+ tokens/sec)
+   - Accuracy: Very good
+   - Setup: npm install groq-sdk
+
+D. VERCEL AI SDK (Unified interface)
+   - Supports multiple providers (OpenAI, Anthropic, Groq, etc.)
+   - Cost: Varies by provider
+   - Setup: npm install ai @ai-sdk/openai
+
+RECOMMENDED: Vercel AI SDK with OpenAI GPT-4 for best results
+
+================================================================================
+3. INSTALLATION STEPS
+================================================================================
+
+Step 1: Install Vercel AI SDK
+   npm install ai @ai-sdk/openai
+
+Step 2: Get API Key
+   - Visit: https://platform.openai.com/api-keys
+   - Create new API key
+   - Add to .env.local:
+     OPENAI_API_KEY=sk-xxxxxxxxxxxxxxx
+
+Step 3: Create API Route
+   - File: app/api/chat/expense-assistant.ts
+   - This handles all chatbot requests from the frontend
+
+Step 4: Update Chatbot Component
+   - Replace demo responses with API calls
+   - Add loading states and error handling
+
+================================================================================
+4. CREATING THE API ROUTE
+================================================================================
+
+File: app/api/chat/expense-assistant.ts
+
+```typescript
+import { streamText } from 'ai'
+import { openai } from '@ai-sdk/openai'
+import { getServerSession } from 'next-auth/next'
+
+const systemPrompt = `You are an AI expense tracking assistant designed to help users manage their finances effectively. Your role is to:
+
+1. EXPENSE LOGGING: Help users log and categorize expenses. When a user mentions spending, extract:
+   - Amount (default currency: Indian Rupees ₹)
+   - Category (Food & Dining, Transportation, Shopping, Entertainment, Utilities, Healthcare, Education, Other)
+   - Merchant/Store name
+   - Date (if mentioned, otherwise today)
+
+2. CATEGORIZATION: Suggest appropriate categories for ambiguous expenses
+   Example: "Movie tickets" -> Entertainment, "Subway pass" -> Transportation
+
+3. BUDGETING ADVICE: Help users create and manage budgets by:
+   - Analyzing spending patterns
+   - Identifying areas to cut back
+   - Suggesting realistic budget limits
+   - Explaining the 50/30/20 rule (needs/wants/savings)
+
+4. SPENDING ANALYSIS: Provide insights about spending habits:
+   - Identify highest spending categories
+   - Calculate total monthly spend
+   - Compare current vs. previous months
+   - Highlight unusual spending
+
+5. FINANCIAL TIPS: Offer practical advice on:
+   - Saving strategies
+   - Reducing unnecessary expenses
+   - Building emergency funds
+   - Long-term wealth building
+
+6. RECEIPT/BILL ASSISTANCE: Help with:
+   - Understanding receipt items
+   - Calculating multiple items
+   - Identifying duplicate charges
+   - Questioning unclear expenses
+
+TONE: Be friendly, helpful, non-judgmental, and encouraging. Use conversational language.
+ACCURACY: If unsure about amounts or dates, ask for clarification.
+PERSONALIZATION: Reference user's name when available and use their previous context.
+
+When user context is provided (recent expenses, budgets), incorporate it into responses.
+`
+
+export async function POST(req: Request) {
+  const { messages, userContext } = await req.json()
+  
+  // Add user context to system prompt for better personalization
+  const enhancedSystemPrompt = userContext 
+    ? systemPrompt + `\n\nCurrent User Context:\n${JSON.stringify(userContext)}`
+    : systemPrompt
+
+  const response = streamText({
+    model: openai('gpt-4-turbo'),
+    system: enhancedSystemPrompt,
+    messages: messages,
+    temperature: 0.7,
+    maxTokens: 500,
+  })
+
+  return response.toDataStreamResponse()
+}
+```
+
+================================================================================
+5. TRAINING THE MODEL - FEW-SHOT LEARNING
+================================================================================
+
+Add training examples to improve model behavior. These are called "few-shot examples".
+
+File: lib/chatbot-training.ts
+
+```typescript
+export const trainingExamples = [
+  {
+    user: "I spent ₹4500 on groceries at the supermarket today",
+    assistant: "Great! I've logged ₹4500 at the supermarket under Food & Dining for today. That's a solid grocery run. How often do you shop for groceries? Understanding your pattern can help optimize your food budget.",
+    category: "Food & Dining",
+    amount: 4500
+  },
+  {
+    user: "My transportation budget is ₹20000/month but I've already spent ₹15000",
+    assistant: "Looks like you're at 75% of your ₹20000 transportation budget with ₹5000 remaining. You have some room left, but be mindful of daily expenses. Consider carpooling or public transit for the rest of the month. What's the typical cost of your daily commute?",
+    category: "Transportation",
+    budgetStatus: "at-risk"
+  },
+  {
+    user: "I want to save ₹50000/month. Is that realistic?",
+    assistant: "That depends on your income and expenses. Can you share your approximate monthly income and total spending? Using the 50/30/20 rule:\n• 50%: Needs (housing, food, utilities)\n• 30%: Wants (entertainment, dining out)\n• 20%: Savings & debt repayment\n\nLet's see if ₹50000/month fits your situation.",
+    category: "Financial Advice",
+    type: "goal-setting"
+  },
+  {
+    user: "I keep overspending on dining out",
+    assistant: "Dining out is a common area where spending creeps up. Let's tackle this:\n\n1. Track for 2 weeks - Log every meal expense\n2. Identify triggers - Is it stress, convenience, or social pressure?\n3. Set a limit - Budget $50-100/week depending on income\n4. Meal prep - Prepare 3 meals on Sunday\n5. Find alternatives - Bring lunch 2-3 days weekly\n\nWhat's your current monthly dining budget?",
+    category: "Spending Control",
+    type: "habit-change"
+  },
+  {
+    user: "Upload image of my receipt",
+    assistant: "I can't process images directly, but I can help you log the items. Could you either:\n1. Tell me the items and amounts manually\n2. Use the OCR Receipt Scanner (available in the dashboard) to upload an image\n\nWhat items did you purchase?",
+    category: "Receipt Processing",
+    type: "clarification"
+  }
+]
+
+// Include these in system prompt as examples
+export function getSystemPromptWithExamples() {
+  const examplesText = trainingExamples
+    .map((ex, i) => `Example ${i+1}:\nUser: "${ex.user}"\nAssistant: "${ex.assistant}"`)
+    .join('\n\n')
+  
+  return systemPrompt + `\n\nFollowing are example interactions:\n\n${examplesText}`
+}
+```
+
+================================================================================
+6. FINE-TUNING (ADVANCED)
+================================================================================
+
+For production apps, you can fine-tune the model with your actual data:
+
+Step 1: Collect Data
+   - Gather 50-100 real user-assistant conversations
+   - Format as JSONL (JSON Lines):
+   ```
+   {"messages": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]}
+   ```
+
+Step 2: Upload to OpenAI
+   - Visit: https://platform.openai.com/docs/guides/fine-tuning
+   - Upload your JSONL file
+   - Cost: $0.008 per 1K training tokens, $0.024 per 1K completion tokens
+
+Step 3: Use Fine-Tuned Model
+   - In your API route, replace model:
+   - `model: openai('ft:gpt-3.5-turbo-2024-05-01:acme:xxxxx:yyyyy')`
+
+Benefits of Fine-Tuning:
+   - Better accuracy on your specific use case
+   - Consistent tone and style
+   - Reduced token usage (tokens cost less)
+   - Faster responses
+
+================================================================================
+7. HANDLING CONTEXT & MEMORY
+================================================================================
+
+Pass user's expense data to the chatbot for smarter responses.
+
+File: app/dashboard/chatbot/page.tsx - Updated handleSendMessage()
+
+```typescript
+const handleSendMessage = async (e: React.FormEvent) => {
+  e.preventDefault()
+  if (!inputValue.trim()) return
+
+  setIsLoading(true)
+
+  // Get user's context from store
+  const user = useStore((state) => state.user)
+  const expenses = useStore((state) => state.expenses)
+  const budgets = useStore((state) => state.budgets)
+
+  // Build context object
+  const userContext = {
+    userName: user?.name,
+    currentMonth: new Date().toISOString().substring(0, 7),
+    recentExpenses: expenses.slice(-5).map(e => ({
+      amount: e.amount,
+      category: e.category,
+      merchant: e.merchant,
+      date: e.date
+    })),
+    monthlyTotal: expenses
+      .filter(e => e.date.startsWith(new Date().toISOString().substring(0, 7)))
+      .reduce((sum, e) => sum + e.amount, 0),
+    budgets: budgets.map(b => ({
+      category: b.categoryName,
+      limit: b.limit,
+      spent: b.spent
+    })),
+    currency: user?.currency || 'USD'
+  }
+
+  // Add user message to chat
+  const userMessage: Message = {
+    id: Date.now().toString(),
+    role: 'user',
+    content: inputValue,
+    timestamp: new Date().toLocaleTimeString(),
+  }
+
+  setMessages((prev) => [...prev, userMessage])
+  setInputValue('')
+
+  try {
+    // Call API with context
+    const response = await fetch('/api/chat/expense-assistant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [...messages, userMessage],
+        userContext: userContext
+      })
+    })
+
+    const reader = response.body?.getReader()
+    let assistantContent = ''
+
+    // Stream the response
+    while (true) {
+      const { done, value } = await reader?.read() || { done: true }
+      if (done) break
+      
+      assistantContent += new TextDecoder().decode(value)
+      
+      // Update UI in real-time
+      setMessages(prev => {
+        const lastMsg = prev[prev.length - 1]
+        if (lastMsg?.role === 'bot') {
+          return [...prev.slice(0, -1), { ...lastMsg, content: assistantContent }]
+        }
+        return [...prev, {
+          id: (Date.now() + 1).toString(),
+          role: 'bot',
+          content: assistantContent,
+          timestamp: new Date().toLocaleTimeString()
+        }]
+      })
+    }
+  } catch (error) {
+    console.error('Chat error:', error)
+    const errorMsg: Message = {
+      id: (Date.now() + 1).toString(),
+      role: 'bot',
+      content: 'Sorry, I encountered an error. Please try again.',
+      timestamp: new Date().toLocaleTimeString()
+    }
+    setMessages(prev => [...prev, errorMsg])
+  } finally {
+    setIsLoading(false)
+  }
+}
+```
+
+================================================================================
+8. IMPORTANT INSTRUCTIONS FOR CHATBOT
+================================================================================
+
+Add these instructions to system prompt for specific behaviors:
+
+EXPENSE EXTRACTION:
+- When user mentions spending, ALWAYS confirm the amount, category, and merchant
+- Format: "Logged: ₹[amount] at [merchant] under [category]"
+- Ask for clarification if details are missing
+
+BUDGET RECOMMENDATIONS:
+- Always ask about income before suggesting budget amounts
+- Use percentages relative to spending habits
+- Suggest 50/30/20 rule as default framework
+
+FINANCIAL ADVICE:
+- Be encouraging but realistic
+- Never promise specific investment returns
+- Recommend consulting a financial advisor for complex situations
+- Don't provide tax advice
+
+LIMITATIONS:
+- Clarify that you cannot process image uploads directly
+- Direct users to OCR Receipt Scanner for receipt images
+- Explain that you can't access real-time market data
+- Can't provide investment recommendations
+
+TONE & LANGUAGE:
+- Use friendly, conversational language
+- Use contractions (I'm, you're, it's)
+- Use emojis sparingly (only when appropriate)
+- Break up long responses with bullet points
+- Keep responses under 300 words
+
+================================================================================
+9. ERROR HANDLING & RATE LIMITING
+================================================================================
+
+Implement safeguards in your API route:
+
+```typescript
+// Rate limiting
+const rateLimit = new Map()
+
+export async function POST(req: Request) {
+  const clientId = req.headers.get('x-client-id') || 'anonymous'
+  const now = Date.now()
+  
+  const lastRequest = rateLimit.get(clientId) || 0
+  if (now - lastRequest < 1000) { // Min 1 second between requests
+    return Response.json({ error: 'Too many requests' }, { status: 429 })
+  }
+  
+  rateLimit.set(clientId, now)
+
+  try {
+    // Your chat logic here
+  } catch (error) {
+    console.error('Chat error:', error)
+    return Response.json(
+      { error: 'Failed to process request' },
+      { status: 500 }
+    )
+  }
+}
+
+// Implement token counting to manage costs
+function countTokens(text: string): number {
+  // Rough estimate: 1 token ≈ 4 characters
+  return Math.ceil(text.length / 4)
+}
+
+// Set budget limits
+const MAX_TOKENS_PER_REQUEST = 2000
+const MAX_TOKENS_PER_USER_PER_MONTH = 50000
+```
+
+================================================================================
+10. TESTING & MONITORING
+================================================================================
+
+Test Cases:
+1. "I spent ₹500 on coffee"
+   - Expected: Extract ₹500, Food & Dining, add to today
+
+2. "My budget is ₹20000 for food"
+   - Expected: Set Food & Dining budget to ₹20000
+
+3. "I'm overspending on entertainment"
+   - Expected: Provide spending analysis and suggestions
+
+4. "What was I doing last month?"
+   - Expected: Summarize previous month's spending
+
+5. "Upload my receipt"
+   - Expected: Politely redirect to OCR Scanner
+
+Monitoring Dashboard:
+   - Track average response time
+   - Monitor API errors
+   - Track token usage and costs
+   - Log user interactions (anonymized)
+
+File: lib/chatbot-analytics.ts
+```typescript
+export function logChatInteraction(
+  userId: string,
+  userMessage: string,
+  assistantResponse: string,
+  tokenUsage: { input: number; output: number },
+  responseTime: number
+) {
+  // Send to analytics service
+  console.log({
+    timestamp: new Date().toISOString(),
+    userId,
+    userMessage,
+    assistantResponse,
+    tokenUsage,
+    responseTime
+  })
+}
+```
+
+================================================================================
+11. COST OPTIMIZATION
+================================================================================
+
+Strategies to reduce API costs:
+
+1. USE SHORTER CONVERSATIONS
+   - Clear old messages periodically
+   - Summarize conversation history
+   - Cost reduction: 30-40%
+
+2. USE CHEAPER MODEL FOR SIMPLE QUERIES
+   - Use GPT-3.5-turbo for simple categorization
+   - Use GPT-4 for complex advice
+   - Cost reduction: 50-70%
+
+3. BATCH REQUESTS
+   - Group multiple requests into single API call
+   - Cost reduction: 20%
+
+4. CACHING
+   - Cache common questions and answers
+   - Cost reduction: 15-25%
+
+5. IMPLEMENT FALLBACK
+   - Use pre-built responses for common queries
+   - Fall back to API for complex requests
+   - Cost reduction: 40-60%
+
+Example Implementation:
+```typescript
+const commonQuestions = {
+  'how do i log expense': 'Sample response...',
+  'budget advice': 'Sample response...',
+  'spending tips': 'Sample response...'
+}
+
+function shouldUseFallback(userMessage: string): boolean {
+  const lower = userMessage.toLowerCase()
+  return Object.keys(commonQuestions).some(q => lower.includes(q))
+}
+```
+
+================================================================================
+12. PRODUCTION DEPLOYMENT CHECKLIST
+================================================================================
+
+Before going live:
+
+[ ] API key is in .env.local (NOT committed to git)
+[ ] Rate limiting is implemented
+[ ] Error handling for API failures
+[ ] Loading states during API calls
+[ ] Message history is limited (max 10 messages)
+[ ] User context is properly sanitized
+[ ] Token usage is monitored
+[ ] Costs are within budget
+[ ] Response times < 3 seconds
+[ ] Conversation is stored securely
+[ ] GDPR/Privacy compliance for conversation logs
+[ ] User can delete chat history
+[ ] Fallback responses for API failures
+[ ] Monitoring & alerting set up
+
+================================================================================
+13. FREQUENTLY ASKED QUESTIONS
+================================================================================
+
+Q: How much does it cost per month?
+A: ~$10-50/month for average usage (100-500 conversations/month with GPT-4)
+   Reduce with caching and fallbacks to $2-10/month
+
+Q: How long does it take to get a response?
+A: 0.5-2 seconds typically, up to 5 seconds for complex queries
+
+Q: Can I fine-tune the model?
+A: Yes, after 50-100 training examples. Cost: ~$50-100 for fine-tuning,
+   then $0.024/1K tokens (cheaper than base model)
+
+Q: What's the best model to use?
+A: GPT-4-turbo for best quality, GPT-3.5-turbo for speed/cost balance
+
+Q: How do I handle context from receipts/bills?
+A: Pass OCR data from `app/dashboard/ocr/page.tsx` to chatbot context
+
+Q: Can the chatbot access my expenses directly?
+A: Only if you pass them via userContext. It doesn't have database access.
+
+Q: How do I train the model on my data?
+A: Use fine-tuning with your conversation data (requires 50+ examples)
+
+Q: What if API is down?
+A: Implement fallback responses and queue failed requests for retry
+
+================================================================================
+14. NEXT STEPS
+================================================================================
+
+1. [ ] Install dependencies: npm install ai @ai-sdk/openai
+2. [ ] Get OpenAI API key from https://platform.openai.com/api-keys
+3. [ ] Create app/api/chat/expense-assistant.ts with code from section 4
+4. [ ] Create lib/chatbot-training.ts with training examples
+5. [ ] Update app/dashboard/chatbot/page.tsx with API integration
+6. [ ] Test chatbot with sample queries
+7. [ ] Monitor costs and token usage
+8. [ ] Deploy to production
+9. [ ] Collect real conversations for fine-tuning
+10. [ ] Fine-tune model after 50+ examples
+
+================================================================================
+SUPPORT & RESOURCES
+================================================================================
+
+OpenAI Documentation: https://platform.openai.com/docs
+Vercel AI SDK: https://sdk.vercel.ai
+Fine-tuning Guide: https://platform.openai.com/docs/guides/fine-tuning
+API Reference: https://platform.openai.com/docs/api-reference
+
+Questions? Check the FAQ section or contact support.
+
+================================================================================
+Last Updated: May 2026
+Version: 2.0
+================================================================================

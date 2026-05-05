@@ -1,0 +1,518 @@
+================================================================================
+EXPENSETRACKER - FILE LOCATIONS AND MODIFICATION GUIDE
+================================================================================
+Complete guide showing which files to modify for AWS, OCR, LLM, and features
+================================================================================
+
+TABLE OF CONTENTS
+1. AWS Integration File Locations
+2. OCR Enhancement File Locations
+3. LLM Training and Chatbot File Locations
+4. Calendar Date Picker Implementation
+5. Daily Expenses Management
+6. Authentication and Login File Locations
+7. Additional Features File Locations
+
+================================================================================
+1. AWS INTEGRATION FILE LOCATIONS
+================================================================================
+
+For detailed AWS integration instructions, see: AWS_INTEGRATION_GUIDE.txt
+
+Key Files to Modify for AWS Compatibility:
+
+A. AUTHENTICATION - AWS Cognito Integration
+   File: /vercel/share/v0-project/app/login/page.tsx
+   Lines: 1-40 (imports and setup)
+   Change: Add AWS Amplify import instead of localStorage
+   Instructions: See AWS_INTEGRATION_GUIDE.txt section "Cognito Setup"
+
+   File: /vercel/share/v0-project/app/register/page.tsx
+   Lines: 1-40 (imports and setup)
+   Change: Replace manual registration with Cognito sign-up
+   Instructions: See AWS_INTEGRATION_GUIDE.txt section "User Registration"
+
+   File: /vercel/share/v0-project/lib/store.ts
+   Lines: 1-50 (store initialization)
+   Change: Replace localStorage with AWS DynamoDB/RDS backend
+   Instructions: See AWS_INTEGRATION_GUIDE.txt section "Database Migration"
+
+B. FILE UPLOAD - AWS S3 Integration
+   File: /vercel/share/v0-project/app/dashboard/add-expense/page.tsx
+   Lines: 250-320 (receipt upload section)
+   Change: Upload images to S3 instead of storing as base64
+   Instructions: See AWS_INTEGRATION_GUIDE.txt section "S3 Setup"
+
+   File: /vercel/share/v0-project/app/dashboard/ocr/page.tsx
+   Lines: 1-100 (file handling)
+   Change: Process images from S3 bucket
+   Instructions: See AWS_INTEGRATION_GUIDE.txt section "S3 Integration"
+
+C. OCR PROCESSING - AWS Textract Integration
+   File: /vercel/share/v0-project/app/dashboard/ocr/page.tsx
+   Lines: 150-250 (OCR processing)
+   Change: Replace Tesseract.js with AWS Textract API calls
+   Instructions: See AWS_INTEGRATION_GUIDE.txt section "Textract Setup"
+
+   New File to Create: /vercel/share/v0-project/lib/aws-textract.ts
+   Purpose: AWS Textract wrapper functions
+   Content: See AWS_INTEGRATION_GUIDE.txt appendix "A - Sample Code"
+
+D. BACKEND PROCESSING - AWS Lambda Integration
+   New File to Create: /vercel/share/v0-project/api/lambda-handlers/
+   Purpose: Serverless expense processing
+   Content: See AWS_INTEGRATION_GUIDE.txt section "Lambda Functions"
+
+E. ENVIRONMENT VARIABLES - AWS Configuration
+   File: /vercel/share/v0-project/.env.local
+   Add These Variables:
+   - REACT_APP_AWS_REGION=us-east-1
+   - REACT_APP_COGNITO_DOMAIN=your-domain.auth.us-east-1.amazoncognito.com
+   - REACT_APP_COGNITO_CLIENT_ID=your-client-id
+   - REACT_APP_S3_BUCKET=your-bucket-name
+   - REACT_APP_TEXTRACT_ROLE_ARN=arn:aws:iam::account:role/name
+   - REACT_APP_DYNAMODB_TABLE=Expenses
+   See: AWS_INTEGRATION_GUIDE.txt section "Environment Variables"
+
+================================================================================
+2. OCR ENHANCEMENT FILE LOCATIONS
+================================================================================
+
+For detailed OCR enhancement instructions, see: OCR_ENHANCEMENT_GUIDE.txt
+
+A. MULTI-ITEM BILL ANALYSIS
+   File: /vercel/share/v0-project/app/dashboard/ocr/page.tsx
+   Current Lines: 100-200 (OCR processing function)
+   Modify: parseOCRResults() function to handle line items
+   Instructions: See OCR_ENHANCEMENT_GUIDE.txt section "Multi-Item Parsing"
+
+   New File to Create: /vercel/share/v0-project/lib/ocr-parser.ts
+   Purpose: Advanced OCR result parsing with multi-item support
+   Content: See OCR_ENHANCEMENT_GUIDE.txt appendix "A - Parser Code"
+
+B. AI-POWERED BILL ANALYSIS
+   File: /vercel/share/v0-project/app/dashboard/ocr/page.tsx
+   Lines: 50-100 (imports and configuration)
+   Add: AI SDK integration (Vercel AI SDK or OpenAI)
+   Instructions: See OCR_ENHANCEMENT_GUIDE.txt section "AI Integration"
+
+   New File to Create: /vercel/share/v0-project/lib/ai-bill-analyzer.ts
+   Purpose: Use AI to classify and extract line items
+   Content: See OCR_ENHANCEMENT_GUIDE.txt appendix "B - AI Analyzer Code"
+
+C. LINE ITEM EXTRACTION
+   File: /vercel/share/v0-project/app/dashboard/ocr/page.tsx
+   Lines: 250-350 (extraction results display)
+   Add: Table showing extracted line items
+   Instructions: See OCR_ENHANCEMENT_GUIDE.txt section "Line Item Display"
+
+   New Component: /vercel/share/v0-project/components/ocr-line-items.tsx
+   Purpose: Display and edit extracted line items from bills
+   Content: See OCR_ENHANCEMENT_GUIDE.txt appendix "C - Component Code"
+
+D. CONFIDENCE SCORING
+   File: /vercel/share/v0-project/app/dashboard/ocr/page.tsx
+   Lines: 150-180 (confidence calculation)
+   Modify: Add confidence score for each extracted item
+   Instructions: See OCR_ENHANCEMENT_GUIDE.txt section "Confidence Scoring"
+
+E. BATCH PROCESSING
+   File: /vercel/share/v0-project/app/dashboard/ocr/page.tsx
+   Lines: 1-50 (setup)
+   Add: Support for uploading multiple receipts at once
+   Instructions: See OCR_ENHANCEMENT_GUIDE.txt section "Batch Processing"
+
+================================================================================
+3. LLM TRAINING AND CHATBOT FILE LOCATIONS
+================================================================================
+
+For detailed LLM training instructions, see: LLM_TRAINING_GUIDE.txt
+
+A. CHATBOT EXPENSE ENTRY
+   File: /vercel/share/v0-project/app/dashboard/chatbot/page.tsx
+   Lines: 80-150 (message handling)
+   Modify: parseUserMessage() to handle expense commands
+   Instructions: See LLM_TRAINING_GUIDE.txt section "Intent Recognition"
+
+   New File to Create: /vercel/share/v0-project/lib/expense-intent-parser.ts
+   Purpose: Parse natural language for expense commands
+   Content: See LLM_TRAINING_GUIDE.txt appendix "A - Intent Parser"
+
+B. LLM INTEGRATION - OPENAI
+   File: /vercel/share/v0-project/app/dashboard/chatbot/page.tsx
+   Lines: 1-30 (imports)
+   Add: OpenAI API integration using Vercel AI SDK
+   Instructions: See LLM_TRAINING_GUIDE.txt section "OpenAI Setup"
+
+   Environment Variable to Add: .env.local
+   - OPENAI_API_KEY=sk-your-key-here
+   - OPENAI_MODEL=gpt-4-turbo
+
+C. LLM TRAINING DATA PREPARATION
+   New File: /vercel/share/v0-project/training-data/expense-examples.jsonl
+   Purpose: Training examples for fine-tuning
+   Content: See LLM_TRAINING_GUIDE.txt appendix "B - Training Data Format"
+   Instructions: See LLM_TRAINING_GUIDE.txt section "Data Preparation"
+
+D. CHATBOT SYSTEM PROMPT
+   File: /vercel/share/v0-project/lib/chatbot-prompts.ts
+   Create New File with:
+   - SYSTEM_PROMPT for expense assistant
+   - EXPENSE_PARSING_PROMPT for extracting expense info
+   Content: See LLM_TRAINING_GUIDE.txt appendix "C - System Prompts"
+
+E. FINE-TUNING PROCESS
+   Steps: See LLM_TRAINING_GUIDE.txt section "Fine-Tuning Process"
+   Tools: OpenAI CLI or API
+   Training Data Location: /vercel/share/v0-project/training-data/
+   Cost Estimation: See LLM_TRAINING_GUIDE.txt section "Cost Analysis"
+
+F. CHATBOT CONVERSATION FLOW
+   File: /vercel/share/v0-project/app/dashboard/chatbot/page.tsx
+   Lines: 200-350 (conversation logic)
+   Modify: handleExpenseCreation() to work with LLM responses
+   Instructions: See LLM_TRAINING_GUIDE.txt section "Conversation Flow"
+
+G. RESPONSE VALIDATION
+   New File: /vercel/share/v0-project/lib/chatbot-validator.ts
+   Purpose: Validate extracted expense data from LLM
+   Content: See LLM_TRAINING_GUIDE.txt appendix "D - Validator Code"
+
+================================================================================
+4. CALENDAR DATE PICKER IMPLEMENTATION
+================================================================================
+
+A. ADD EXPENSE PAGE - DATE PICKER
+   File: /vercel/share/v0-project/app/dashboard/add-expense/page.tsx
+   Current Date Input: Line ~120
+   Change From: <Input type="date" />
+   Change To: Add react-day-picker component with calendar UI
+   
+   Steps:
+   1. Install: pnpm add react-day-picker date-fns
+   2. Replace date input section (lines 115-130)
+   3. Add calendar state management
+   Instructions Below
+
+B. CALENDAR COMPONENT - CREATE NEW
+   File: /vercel/share/v0-project/components/date-picker-calendar.tsx
+   Create new component with:
+   - Full calendar UI
+   - Date selection
+   - Month/year navigation
+   - Today button
+   - Clear button
+   
+   Code Template:
+   ```tsx
+   'use client'
+   import { DayPicker } from 'react-day-picker'
+   import { format } from 'date-fns'
+   import 'react-day-picker/dist/style.css'
+   
+   export function DatePickerCalendar({ 
+     onDateSelect,
+     selected 
+   }: { 
+     onDateSelect: (date: Date) => void
+     selected?: Date
+   }) {
+     return (
+       <DayPicker
+         mode="single"
+         selected={selected}
+         onSelect={(date) => date && onDateSelect(date)}
+         disabled={(date) => date > new Date()}
+       />
+     )
+   }
+   ```
+
+C. INTEGRATE INTO ADD EXPENSE PAGE
+   File: /vercel/share/v0-project/app/dashboard/add-expense/page.tsx
+   Lines: 40-50 (imports)
+   Add: import { DatePickerCalendar } from '@/components/date-picker-calendar'
+   
+   Lines: 115-135 (date input section)
+   Replace date input with calendar component usage
+
+D. DAILY EXPENSES VIEW - CALENDAR NAVIGATION
+   File: /vercel/share/v0-project/app/dashboard/expenses/page.tsx
+   Lines: 1-50 (setup)
+   Add: Month/date navigation at top
+   Lines: 100-150 (filter logic)
+   Add: Filter by selected date range
+
+================================================================================
+5. DAILY EXPENSES MANAGEMENT
+================================================================================
+
+A. TODAY'S EXPENSES WIDGET
+   File: /vercel/share/v0-project/app/dashboard/page.tsx
+   Lines: 50-100
+   Add: New widget showing today's expenses
+   Code Template (Framer Motion animated):
+   ```tsx
+   <motion.div className="bg-card border border-border rounded-lg p-4">
+     <h3 className="font-semibold mb-3">Today's Expenses</h3>
+     <div className="space-y-2">
+       {todayExpenses.map(expense => (
+         <div key={expense.id} className="flex justify-between">
+           <span>{expense.description}</span>
+           <span>{currency}{expense.amount}</span>
+         </div>
+       ))}
+     </div>
+     <p className="text-sm text-muted-foreground mt-3">
+       Total: {currency}{todayTotal}
+     </p>
+   </motion.div>
+   ```
+
+B. DAILY BREAKDOWN PAGE - CREATE NEW
+   File: /vercel/share/v0-project/app/dashboard/daily-summary/page.tsx
+   Purpose: Show detailed daily breakdown with calendar
+   Components Needed:
+   - DatePickerCalendar component
+   - Expense list for selected day
+   - Daily totals by category
+   - Quick add expense button for today
+
+C. DATE RANGE FILTERING
+   File: /vercel/share/v0-project/lib/store.ts
+   Add new action:
+   ```ts
+   getExpensesByDateRange: (startDate: Date, endDate: Date) => 
+     state.expenses.filter(e => {
+       const expenseDate = new Date(e.date)
+       return expenseDate >= startDate && expenseDate <= endDate
+     })
+   ```
+
+D. QUICK ADD FOR TODAY
+   File: /vercel/share/v0-project/app/dashboard/add-expense/page.tsx
+   Lines: 45-65 (date handling)
+   Add: "Use Today" button to auto-fill current date
+   Auto-set form.date to new Date() when button clicked
+
+================================================================================
+6. AUTHENTICATION AND LOGIN FILE LOCATIONS
+================================================================================
+
+A. LOGIN PAGE - EMAIL/PASSWORD SETUP
+   File: /vercel/share/v0-project/app/login/page.tsx
+   Current: Form-based login
+   For AWS Cognito: See AWS_INTEGRATION_GUIDE.txt section "Cognito Login"
+   
+   Key Lines:
+   - 30-50: Form validation
+   - 60-80: Authentication logic
+   - 90-110: Redirect after login
+
+B. REGISTER PAGE - USER SIGNUP
+   File: /vercel/share/v0-project/app/register/page.tsx
+   Current: Form-based registration
+   For AWS Cognito: See AWS_INTEGRATION_GUIDE.txt section "User Registration"
+   
+   Key Lines:
+   - 40-60: Registration form
+   - 70-90: Validation rules
+   - 100-120: Sign-up logic
+
+C. FORGOT PASSWORD FUNCTIONALITY
+   File: New - /vercel/share/v0-project/app/forgot-password/page.tsx
+   Create new page with:
+   - Email input for password reset
+   - OTP/verification code entry
+   - New password input
+   - Confirmation message
+   See: AWS_INTEGRATION_GUIDE.txt section "Password Reset"
+
+D. SESSION MANAGEMENT
+   File: /vercel/share/v0-project/components/protected-route.tsx
+   Lines: 1-40
+   Current: Checks isAuthenticated in Zustand store
+   For AWS Cognito: Check user session via Amplify Auth
+
+E. LOGOUT FUNCTIONALITY
+   File: /vercel/share/v0-project/components/dashboard-nav.tsx
+   Lines: 150-180 (logout button handler)
+   Current: Sets isAuthenticated to false
+   For AWS Cognito: Call Amplify Auth.signOut()
+
+F. SOCIAL LOGIN (OPTIONAL)
+   File: /vercel/share/v0-project/app/login/page.tsx
+   Add: Google and GitHub authentication
+   See: AWS_INTEGRATION_GUIDE.txt section "Social Login with Cognito"
+   Add these buttons to login page
+
+================================================================================
+7. ADDITIONAL FEATURES FILE LOCATIONS
+================================================================================
+
+A. BUDGET TRACKING
+   File: /vercel/share/v0-project/app/dashboard/budgets/page.tsx
+   Current: Budget creation and tracking
+   Add: Alert notifications at 80%, 100%, and over budget
+   File: /vercel/share/v0-project/lib/store.ts (lines 180-200)
+   Add: checkBudgetAlerts() function
+
+B. EXPENSE ANALYTICS
+   File: /vercel/share/v0-project/app/dashboard/analytics/page.tsx
+   Charts Implementation: Using Recharts
+   Key Lines:
+   - 50-100: Monthly trend calculation
+   - 120-170: Category breakdown
+   - 200-250: Chart rendering
+   
+   To Add New Charts:
+   1. Calculate data in store
+   2. Add chart component
+   3. Style with Tailwind + design tokens
+
+C. NOTIFICATIONS AND ALERTS
+   File: /vercel/share/v0-project/components/toast.tsx
+   Current: Toast notification system
+   Usage: showToast('Expense added successfully')
+   
+   To Add:
+   - Budget alert notifications
+   - Daily summary email (requires backend)
+   - Recurring expense reminders
+
+D. EXPORT REPORTS
+   File: New - /vercel/share/v0-project/lib/export-handlers.ts
+   Create functions:
+   - exportToCSV(expenses)
+   - exportToPDF(expenses)
+   - exportToJSON(expenses)
+   Add buttons to dashboard/expenses page
+
+E. RECURRING EXPENSES
+   File: /vercel/share/v0-project/app/dashboard/add-expense/page.tsx
+   Lines: 200-220
+   Add: Frequency selector (daily, weekly, monthly)
+   File: /vercel/share/v0-project/lib/store.ts
+   Add: createRecurringExpense() function
+
+================================================================================
+8. ENVIRONMENT VARIABLES - COMPLETE LIST
+================================================================================
+
+File: /vercel/share/v0-project/.env.local
+
+# AWS Configuration (for AWS integration)
+REACT_APP_AWS_REGION=us-east-1
+REACT_APP_COGNITO_USER_POOL_ID=us-east-1_xxxxxxxxx
+REACT_APP_COGNITO_CLIENT_ID=xxxxxxxxxxxxxxx
+REACT_APP_S3_BUCKET_NAME=your-bucket-name
+REACT_APP_TEXTRACT_ROLE_ARN=arn:aws:iam::123456789:role/TextractRole
+
+# LLM Configuration
+OPENAI_API_KEY=sk-your-api-key
+OPENAI_MODEL=gpt-4-turbo
+ANTHROPIC_API_KEY=sk-ant-your-key (if using Claude)
+
+# Database Configuration (if using AWS RDS/DynamoDB)
+DATABASE_URL=postgresql://user:pass@host:5432/dbname
+DYNAMODB_TABLE_NAME=Expenses
+DYNAMODB_USER_TABLE=Users
+
+# Vercel Configuration
+VERCEL_ENV=production
+VERCEL_URL=https://yourapp.vercel.app
+
+# Feature Flags
+ENABLE_AWS_INTEGRATION=false (set to true when ready)
+ENABLE_OCR_AI_ANALYSIS=false (set to true when ready)
+ENABLE_LLM_CHATBOT=false (set to true when ready)
+
+================================================================================
+9. INSTALLATION AND DEPENDENCIES
+================================================================================
+
+Current Installed Packages:
+- framer-motion (animations)
+- recharts (charts)
+- tesseract.js (OCR)
+- zustand (state management)
+- next-themes (theme support)
+- date-fns (date utilities)
+- lucide-react (icons)
+- shadcn/ui (UI components)
+
+To Add for AWS Integration:
+pnpm add aws-amplify @aws-amplify/ui-react @aws-sdk/client-cognito-identity-provider
+
+To Add for Enhanced OCR:
+pnpm add ai (for Vercel AI SDK)
+
+To Add for Calendar Date Picker:
+pnpm add react-day-picker
+
+To Add for PDF Export:
+pnpm add html2pdf jspdf
+
+================================================================================
+10. QUICK REFERENCE - FILE MODIFICATION CHECKLIST
+================================================================================
+
+For AWS Integration:
+[ ] AWS_INTEGRATION_GUIDE.txt - Read completely
+[ ] /app/login/page.tsx - Add Cognito auth
+[ ] /app/register/page.tsx - Add Cognito signup
+[ ] /lib/store.ts - Migrate to AWS backend
+[ ] /app/dashboard/add-expense/page.tsx - Add S3 upload
+[ ] /.env.local - Add AWS variables
+
+For OCR Enhancement:
+[ ] OCR_ENHANCEMENT_GUIDE.txt - Read completely
+[ ] /app/dashboard/ocr/page.tsx - Enhance parser
+[ ] /lib/ocr-parser.ts - Create new parser
+[ ] /lib/ai-bill-analyzer.ts - Add AI analysis
+[ ] /components/ocr-line-items.tsx - Create component
+
+For LLM Training:
+[ ] LLM_TRAINING_GUIDE.txt - Read completely
+[ ] /app/dashboard/chatbot/page.tsx - Add LLM integration
+[ ] /lib/chatbot-prompts.ts - Create prompts
+[ ] /training-data/ - Prepare training data
+[ ] /.env.local - Add OpenAI API key
+
+For Calendar and Daily Expenses:
+[ ] /components/date-picker-calendar.tsx - Create calendar
+[ ] /app/dashboard/add-expense/page.tsx - Integrate calendar
+[ ] /app/dashboard/expenses/page.tsx - Add date filtering
+[ ] /app/dashboard/daily-summary/page.tsx - Create daily view
+[ ] /app/dashboard/page.tsx - Add today's summary widget
+
+================================================================================
+11. SUPPORT AND RESOURCES
+================================================================================
+
+AWS Documentation:
+- Cognito: https://docs.aws.amazon.com/cognito/
+- S3: https://docs.aws.amazon.com/s3/
+- Textract: https://docs.aws.amazon.com/textract/
+- DynamoDB: https://docs.aws.amazon.com/dynamodb/
+
+OpenAI/LLM Resources:
+- OpenAI API: https://platform.openai.com/docs
+- Fine-tuning: https://platform.openai.com/docs/guides/fine-tuning
+- Vercel AI SDK: https://sdk.vercel.ai
+
+React & Next.js:
+- Next.js: https://nextjs.org/docs
+- React: https://react.dev
+
+Included Guides in Project:
+- AWS_INTEGRATION_GUIDE.txt - Complete AWS setup
+- OCR_ENHANCEMENT_GUIDE.txt - OCR improvements
+- LLM_TRAINING_GUIDE.txt - LLM and chatbot training
+- README.md - Project overview
+- QUICK_START.md - Getting started
+- USER_GUIDE.md - Feature documentation
+
+================================================================================
+END OF FILE LOCATIONS AND MODIFICATIONS GUIDE
+================================================================================

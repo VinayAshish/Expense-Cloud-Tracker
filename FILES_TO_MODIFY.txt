@@ -1,0 +1,718 @@
+================================================================================
+EXPENSE TRACKER - FILES TO MODIFY FOR AWS & FEATURE INTEGRATION
+================================================================================
+
+This file provides a detailed roadmap of which files need to be changed
+to implement AWS integration, improved OCR, chatbot training, and calendar
+features.
+
+================================================================================
+SECTION 1: AUTHENTICATION & LOGIN (AWS COGNITO)
+================================================================================
+
+Priority: HIGH
+Effort: 4-6 hours
+
+FILE 1: app/login/page.tsx
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Replace local Zustand login logic with AWS Cognito
+  • Import Cognito SDK: import { Auth } from 'aws-amplify'
+  • Replace handleSubmit() function to use Auth.signIn()
+  • Update error handling for Cognito exceptions
+  • Add error mapping for common Cognito errors
+
+Current Code Location:
+  Line 16-42: handleSubmit function (NEEDS REPLACEMENT)
+
+New Implementation:
+  ```typescript
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setIsLoading(true)
+
+    try {
+      const user = await Auth.signIn(email, password)
+      // Store tokens
+      localStorage.setItem('cognitoToken', user.signInUserSession.accessToken.jwtToken)
+      router.push('/dashboard')
+    } catch (error: any) {
+      if (error.code === 'UserNotConfirmedException') {
+        setError('Email not verified. Check your inbox.')
+      } else if (error.code === 'NotAuthorizedException') {
+        setError('Invalid email or password')
+      } else {
+        setError(error.message)
+      }
+    } finally {
+      setIsLoading(false)
+    }
+  }
+  ```
+
+FILE 2: app/register/page.tsx
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Replace registration logic with Cognito Auth.signUp()
+  • Add email verification step
+  • Handle confirmation code input
+  • Validate password requirements per Cognito policy
+  • Add two-step registration (signup -> confirm)
+
+Current Code Location:
+  Line 20-40: handleSubmit function (NEEDS REPLACEMENT)
+
+New Implementation:
+  • Step 1: Auth.signUp(email, password, attributes)
+  • Step 2: Auth.confirmSignUp(email, confirmationCode)
+
+FILE 3: components/protected-route.tsx
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Check Cognito session instead of Zustand isAuthenticated
+  • Import: import { Auth } from 'aws-amplify'
+  • Validate JWT token expiration
+  • Implement refresh token logic
+
+Current Code Location:
+  Line 10-25: useEffect auth check (NEEDS UPDATE)
+
+FILE 4: app/layout.tsx
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Add Amplify configuration at app initialization
+  • Import: import { Amplify } from 'aws-amplify'
+  
+Add at top of component:
+  ```typescript
+  Amplify.configure({
+    Auth: {
+      region: process.env.NEXT_PUBLIC_AWS_REGION,
+      userPoolId: process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID,
+      userPoolWebClientId: process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID,
+      identityPoolId: process.env.NEXT_PUBLIC_COGNITO_IDENTITY_POOL_ID,
+    }
+  })
+  ```
+
+FILE 5: lib/store.ts
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Remove login/register functions (move to Cognito)
+  • Keep only user data structure
+  • Replace localStorage with encrypted session storage
+  • Add getCurrentUser() to pull from Cognito
+
+Current Code Location:
+  Line 56-108: login/register functions (CAN BE REMOVED)
+
+================================================================================
+SECTION 2: DATABASE INTEGRATION (AWS RDS/DYNAMODB)
+================================================================================
+
+Priority: HIGH
+Effort: 8-12 hours
+
+NEW FILE 1: app/api/expenses/route.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  • GET endpoint to fetch user's expenses
+  • POST endpoint to create new expense
+  • PUT endpoint to update expense
+  • DELETE endpoint to delete expense
+
+Methods:
+  GET /api/expenses?month=2024-05 - Get expenses by month
+  POST /api/expenses - Create new expense
+  PUT /api/expenses/:id - Update expense
+  DELETE /api/expenses/:id - Delete expense
+
+Database Query (PostgreSQL):
+  SELECT * FROM expenses WHERE user_id = $1 AND date LIKE $2
+
+FILE 2: app/api/budgets/route.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  • GET endpoint for budgets
+  • POST endpoint to set budget
+  • PUT endpoint to update budget
+
+Methods:
+  GET /api/budgets?month=2024-05 - Get budgets for month
+  POST /api/budgets - Create/update budget
+  DELETE /api/budgets/:id - Delete budget
+
+NEW FILE 3: app/api/users/profile.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  • GET user profile from Cognito + custom attributes
+  • PUT to update user settings (currency, preferences)
+  • DELETE to handle account deletion
+
+NEW FILE 4: lib/db.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Database connection utility
+
+For PostgreSQL:
+  ```typescript
+  import { Pool } from 'pg'
+  
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL
+  })
+  
+  export async function query(text: string, params: any[]) {
+    const result = await pool.query(text, params)
+    return result.rows
+  }
+  ```
+
+For DynamoDB:
+  ```typescript
+  import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
+  import { DynamoDBDocumentClient, get, put } from '@aws-sdk/lib-dynamodb'
+  
+  const client = new DynamoDBClient({ region: process.env.AWS_REGION })
+  export const docClient = DynamoDBDocumentClient.from(client)
+  ```
+
+FILE 5: lib/store.ts
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Replace local array with API calls
+  • Update addExpense() to call POST /api/expenses
+  • Update updateExpense() to call PUT /api/expenses/:id
+  • Update deleteExpense() to call DELETE /api/expenses/:id
+  • Add loading states for async operations
+
+Current Code Location:
+  Line 110-150: All expense CRUD functions (NEEDS UPDATE)
+
+Example Change:
+  OLD: set((state) => ({ expenses: [...state.expenses, newExpense] }))
+  NEW: const response = await fetch('/api/expenses', {
+         method: 'POST',
+         body: JSON.stringify(newExpense)
+       })
+
+================================================================================
+SECTION 3: OCR ENHANCEMENT (AWS TEXTRACT)
+================================================================================
+
+Priority: MEDIUM
+Effort: 6-8 hours
+
+FILE 1: app/dashboard/ocr/page.tsx
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Replace Tesseract.js with AWS Textract
+  • Update processImage() function to call new API
+  • Display line items extracted from bill
+  • Show confidence scores per item
+  • Allow editing of extracted items
+
+Current Code Location:
+  Line 71-98: processImage() function (MAJOR REWRITE)
+  Line 99-130: parseReceiptText() function (CAN BE REMOVED)
+
+New Implementation:
+  • Call POST /api/ocr/analyze with base64 image
+  • Parse returned structured data
+  • Display line items in table format
+  • Allow quantity/price adjustments
+
+NEW FILE 2: app/api/ocr/analyze.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  AWS Textract integration endpoint
+
+Implementation:
+  ```typescript
+  import { TextractClient, AnalyzeDocumentCommand } from '@aws-sdk/client-textract'
+  
+  export async function POST(req: Request) {
+    const { imageData } = await req.json()
+    
+    const client = new TextractClient({ region: process.env.AWS_REGION })
+    const command = new AnalyzeDocumentCommand({
+      Document: { Bytes: Buffer.from(imageData, 'base64') },
+      FeatureTypes: ['TABLES', 'FORMS']
+    })
+    
+    const response = await client.send(command)
+    // Parse and return structured data
+  }
+  ```
+
+FILE 3: lib/ocr-parser.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Enhanced OCR data parsing utilities
+
+Functions:
+  • parseTextractResponse(response) - Parse Textract output
+  • extractLineItems(response) - Get individual items
+  • calculateTotal(lineItems) - Sum line items
+  • extractMerchant(response) - Get store/merchant name
+  • extractDate(response) - Get transaction date
+
+NEW FILE 4: app/api/ocr/validate.ts (Optional)
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Validation endpoint for extracted data
+
+Validates:
+  • Total matches sum of line items (within 10%)
+  • Line item amounts are positive
+  • Dates are valid
+  • Merchant name makes sense
+
+================================================================================
+SECTION 4: CHATBOT WITH LLM INTEGRATION
+================================================================================
+
+Priority: MEDIUM
+Effort: 5-7 hours
+
+NEW FILE 1: app/api/chat/expense-assistant.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Main chatbot API endpoint
+
+Implementation:
+  ```typescript
+  import { streamText } from 'ai'
+  import { openai } from '@ai-sdk/openai'
+  
+  const systemPrompt = `You are an AI expense assistant...`
+  
+  export async function POST(req: Request) {
+    const { messages, userContext } = await req.json()
+    
+    return streamText({
+      model: openai('gpt-4-turbo'),
+      system: systemPrompt,
+      messages,
+      temperature: 0.7,
+    }).toDataStreamResponse()
+  }
+  ```
+
+FILE 2: app/dashboard/chatbot/page.tsx
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Replace demo responses with API calls
+  • Import chat streaming utilities
+  • Update handleSendMessage() to stream responses
+  • Add userContext to API request
+  • Implement real-time streaming display
+
+Current Code Location:
+  Line 63-91: handleSendMessage() function (MAJOR REWRITE)
+  Line 20-38: SAMPLE_BOT_RESPONSES (CAN BE REMOVED)
+
+New Implementation:
+  • Use fetch() with streaming response
+  • Call `/api/chat/expense-assistant`
+  • Pass userContext with recent expenses/budgets
+  • Stream response in real-time
+
+FILE 3: lib/chatbot-training.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Training examples for few-shot learning
+
+Content:
+  • 10-20 example conversation pairs
+  • Examples of expense logging
+  • Budget setting examples
+  • Financial advice examples
+  • Edge case handling
+
+FILE 4: lib/chatbot-analytics.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Analytics and monitoring utilities
+
+Functions:
+  • logChatInteraction() - Log user/bot messages
+  • trackTokenUsage() - Monitor API token usage
+  • calculateCosts() - Track monthly costs
+  • getTopicAnalysis() - Analyze common questions
+
+================================================================================
+SECTION 5: CALENDAR & DATE-BASED FEATURES
+================================================================================
+
+Priority: HIGH
+Effort: 4-6 hours
+
+FILE 1: app/dashboard/page.tsx
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Add calendar widget
+  • Highlight days with expenses
+  • Click date to filter expenses
+  • Show daily total on hover
+
+Implementation:
+  • Use existing Calendar component from shadcn/ui
+  • Add selected date state
+  • Filter expenses by selected date
+  • Show date-specific analytics
+
+Current Code Location:
+  Update dashboard layout to include calendar
+
+FILE 2: NEW FILE: components/expense-calendar.tsx
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Reusable calendar component with expense data
+
+Features:
+  • Display month view calendar
+  • Highlight dates with expenses (dot indicator)
+  • Show total for each day on hover
+  • Click to filter expense list
+  • Navigate months forward/back
+  • Show different colors for high/low spending days
+
+Props:
+  • expenses: Expense[]
+  • selectedDate: Date
+  • onDateSelect: (date: Date) => void
+
+FILE 3: app/dashboard/add-expense/page.tsx
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Add date picker using Calendar component
+  • Allow clicking dates in calendar
+  • Show selected date in form
+  • Quick add for "today" and "yesterday"
+  • Calendar should show when input focused
+
+Current Code Location:
+  Add calendar selector near date input
+
+FILE 4: NEW FILE: app/dashboard/expenses-by-date/page.tsx (Optional)
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Dedicated page for date-based expense viewing
+
+Features:
+  • Large calendar view
+  • Day details sidebar
+  • Quick add expense for selected date
+  • Spending pattern by day of week
+
+================================================================================
+SECTION 6: ENHANCED DAILY EXPENSE LOGGING
+================================================================================
+
+Priority: MEDIUM
+Effort: 3-5 hours
+
+FILE 1: app/dashboard/add-expense/page.tsx (ENHANCEMENT)
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Add "quick add" mode for rapid entry
+  • Add calendar picker
+  • Add recurring expense option
+  • Add preset amounts/categories
+  • Add voice input option (optional)
+
+New Features:
+  • Quick add: "Coffee $5 Starbucks" button
+  • Calendar date picker
+  • Recurring expense checkbox
+  • Recent merchants autocomplete
+  • Common categories as buttons
+
+FILE 2: NEW FILE: components/quick-add-expense.tsx
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Quick add expense component
+
+Features:
+  • Compact form for rapid input
+  • Auto-categorization based on keywords
+  • Recent merchants dropdown
+  • Today/Yesterday/Custom date toggle
+  • Voice input with speech-to-text
+
+FILE 3: NEW FILE: app/api/expenses/quick-add.ts (Optional)
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  API endpoint for quick expense addition
+
+Features:
+  • Parse natural language input
+  • Auto-detect category
+  • Use LLM to understand: "coffee $5 starbucks"
+  • Return parsed expense object
+
+================================================================================
+SECTION 7: CHATBOT-BASED EXPENSE LOGGING
+================================================================================
+
+Priority: MEDIUM
+Effort: 3-4 hours
+
+FILE 1: app/dashboard/chatbot/page.tsx (ENHANCEMENT)
+────────────────────────────────────────────────────────────────────────────
+Changes Required:
+  • Add ability to detect and log expenses from chat
+  • When user says "spent $50 on coffee", auto-add expense
+  • Confirm before saving
+  • Allow editing extracted expense details
+
+New Features:
+  • Expense detection: "I spent $X on Y"
+  • Confirmation dialog: "Save $X at merchant?"
+  • Link to edit page if user wants changes
+  • Show saved expenses in conversation
+
+FILE 2: NEW FILE: lib/expense-extractor.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Utility functions to extract expenses from natural language
+
+Functions:
+  • extractExpenseFromText(text) - Parse "spent $50 on coffee"
+  • isExpenseStatement(text) - Check if message contains expense
+  • suggestCategory(merchant) - Auto-categorize based on name
+  • confirmExpenseDialog() - Show confirmation before saving
+
+Implementation:
+  Use regex to find:
+  • Amount: \$(\d+(?:\.\d{2})?)
+  • Merchant: "at|from|at the|from the" (.+?)
+  • Category: Match keywords to categories
+
+FILE 3: NEW FILE: app/api/chat/extract-expense.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Backend service for expense extraction
+
+Endpoint: POST /api/chat/extract-expense
+Request: { message: string }
+Response: { 
+  found: boolean,
+  expense?: { amount, merchant, category, date },
+  confidence: number
+}
+
+================================================================================
+SECTION 8: SUPPORTING UTILITIES & CONFIGS
+================================================================================
+
+NEW FILE 1: .env.local (CONFIGURATION)
+────────────────────────────────────────────────────────────────────────────
+Add these environment variables:
+
+AWS Services:
+  NEXT_PUBLIC_AWS_REGION=us-east-1
+  NEXT_PUBLIC_COGNITO_USER_POOL_ID=us-east-1_xxxxx
+  NEXT_PUBLIC_COGNITO_CLIENT_ID=xxxxx
+  NEXT_PUBLIC_COGNITO_IDENTITY_POOL_ID=xxxxx
+  AWS_ACCESS_KEY_ID=xxxxx
+  AWS_SECRET_ACCESS_KEY=xxxxx
+
+Database:
+  DATABASE_URL=postgresql://user:pass@host:5432/expense_tracker
+
+LLM/Chatbot:
+  OPENAI_API_KEY=sk-xxxxx
+  NEXT_PUBLIC_LLM_PROVIDER=openai
+
+S3/Storage:
+  NEXT_PUBLIC_S3_BUCKET_NAME=expense-tracker-receipts
+  NEXT_PUBLIC_S3_REGION=us-east-1
+
+NEW FILE 2: package.json (DEPENDENCIES)
+────────────────────────────────────────────────────────────────────────────
+Add these packages:
+
+AWS Services:
+  npm install aws-amplify @aws-amplify/ui-react
+  npm install @aws-sdk/client-textract
+  npm install @aws-sdk/client-s3
+  npm install @aws-sdk/client-dynamodb
+  npm install pg (for PostgreSQL)
+
+LLM/AI:
+  npm install ai @ai-sdk/openai
+  npm install openai
+
+Utilities:
+  npm install date-fns (already installed)
+  npm install lodash-es (for data processing)
+
+NEW FILE 3: lib/aws-config.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  AWS configuration utility
+
+Exports:
+  • getCognitoConfig()
+  • getS3Client()
+  • getTextractClient()
+  • getDynamoDBClient()
+  • getRDSConnection()
+
+NEW FILE 4: lib/api-client.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  API client wrapper for consistent error handling
+
+Methods:
+  • apiClient.get(url)
+  • apiClient.post(url, data)
+  • apiClient.put(url, data)
+  • apiClient.delete(url)
+  • apiClient.stream(url, data) - For streaming responses
+
+NEW FILE 5: middleware.ts
+────────────────────────────────────────────────────────────────────────────
+Creates:
+  Next.js middleware for route protection
+
+Protects:
+  • /dashboard/* routes (check Cognito session)
+  • /api/private/* routes (verify auth token)
+  • Rate limiting
+  • CORS headers
+
+================================================================================
+SECTION 9: TESTING & VERIFICATION
+================================================================================
+
+FILE 1: __tests__/auth.test.ts (NEW)
+────────────────────────────────────────────────────────────────────────────
+Test Cases:
+  • Login with valid credentials
+  • Login with invalid credentials
+  • Register new user
+  • Email verification
+  • Password reset
+  • Session management
+
+FILE 2: __tests__/expenses.test.ts (NEW)
+────────────────────────────────────────────────────────────────────────────
+Test Cases:
+  • Add expense via API
+  • Update expense
+  • Delete expense
+  • Filter by date/category
+  • Calculate totals
+
+FILE 3: __tests__/ocr.test.ts (NEW)
+────────────────────────────────────────────────────────────────────────────
+Test Cases:
+  • Process receipt image
+  • Extract merchant/amount
+  • Handle multiple line items
+  • Validate accuracy
+
+================================================================================
+SECTION 10: SUMMARY TABLE
+================================================================================
+
+File                              | Priority | Effort  | Status
+──────────────────────────────────┼──────────┼─────────┼────────
+app/login/page.tsx                | HIGH     | 4-6h    | TODO
+app/register/page.tsx             | HIGH     | 4-6h    | TODO
+components/protected-route.tsx    | HIGH     | 2-3h    | TODO
+app/layout.tsx                    | HIGH     | 1h      | TODO
+lib/store.ts                      | HIGH     | 3-4h    | TODO
+app/api/expenses/route.ts         | HIGH     | 4-5h    | NEW
+app/api/budgets/route.ts          | HIGH     | 3-4h    | NEW
+app/api/users/profile.ts          | HIGH     | 2-3h    | NEW
+lib/db.ts                         | HIGH     | 2h      | NEW
+app/dashboard/ocr/page.tsx        | MEDIUM   | 6-8h    | TODO
+app/api/ocr/analyze.ts            | MEDIUM   | 4-6h    | NEW
+lib/ocr-parser.ts                 | MEDIUM   | 3-4h    | NEW
+app/api/chat/expense-assistant.ts | MEDIUM   | 3-4h    | NEW
+app/dashboard/chatbot/page.tsx    | MEDIUM   | 4-5h    | TODO
+lib/chatbot-training.ts           | MEDIUM   | 2-3h    | NEW
+lib/chatbot-analytics.ts          | MEDIUM   | 2-3h    | NEW
+app/dashboard/page.tsx            | MEDIUM   | 2-3h    | TODO
+components/expense-calendar.tsx   | MEDIUM   | 3-4h    | NEW
+app/dashboard/add-expense/page.tsx| MEDIUM   | 4-5h    | TODO
+components/quick-add-expense.tsx  | MEDIUM   | 2-3h    | NEW
+lib/expense-extractor.ts          | MEDIUM   | 2-3h    | NEW
+.env.local                        | HIGH     | 0.5h    | NEW
+lib/aws-config.ts                 | MEDIUM   | 2-3h    | NEW
+lib/api-client.ts                 | MEDIUM   | 2-3h    | NEW
+middleware.ts                     | MEDIUM   | 2-3h    | NEW
+
+Total Estimated Effort: 80-120 hours
+Recommended Timeline: 4-6 weeks (20 hours/week)
+
+================================================================================
+IMPLEMENTATION ORDER (RECOMMENDED)
+================================================================================
+
+Week 1: Authentication & Core Database
+  1. Set up AWS accounts and services
+  2. Modify app/login/page.tsx → Cognito auth
+  3. Modify app/register/page.tsx → Cognito signup
+  4. Modify lib/store.ts → API integration
+  5. Create app/api/expenses/route.ts
+
+Week 2: Database & API Completion
+  1. Create app/api/budgets/route.ts
+  2. Create lib/db.ts database utilities
+  3. Create app/api/users/profile.ts
+  4. Update components/protected-route.tsx
+  5. Test API routes
+
+Week 3: OCR & Textract
+  1. Create app/api/ocr/analyze.ts with Textract
+  2. Create lib/ocr-parser.ts
+  3. Update app/dashboard/ocr/page.tsx
+  4. Test OCR with sample receipts
+
+Week 4: Chatbot & LLM
+  1. Create app/api/chat/expense-assistant.ts
+  2. Create lib/chatbot-training.ts
+  3. Update app/dashboard/chatbot/page.tsx
+  4. Create lib/chatbot-analytics.ts
+  5. Test chatbot interactions
+
+Week 5: Calendar & Enhanced Features
+  1. Create components/expense-calendar.tsx
+  2. Create components/quick-add-expense.tsx
+  3. Update app/dashboard/page.tsx with calendar
+  4. Create lib/expense-extractor.ts
+  5. Enhance chatbot for expense detection
+
+Week 6: Final Integration & Testing
+  1. Create middleware.ts for route protection
+  2. Create lib/api-client.ts wrapper
+  3. Create lib/aws-config.ts
+  4. Update .env.local with all variables
+  5. Full system testing
+  6. Deployment to AWS/Vercel
+
+================================================================================
+NOTES
+================================================================================
+
+• Always run: npm install after adding dependencies
+• Test each section before moving to next
+• Keep API keys in .env.local (never commit!)
+• Use TypeScript for type safety
+• Add error handling to all API calls
+• Implement loading states in UI
+• Monitor AWS costs during development
+• Use AWS free tier where possible
+• Document all custom functions
+• Keep file sizes under 300 lines for maintainability
+
+================================================================================
+Last Updated: May 2026
+For questions or updates, refer to AWS_INTEGRATION_GUIDE.md
+================================================================================

@@ -1,0 +1,484 @@
+================================================================================
+OCR ENHANCEMENT GUIDE - MULTI-ITEM BILL ANALYSIS
+================================================================================
+
+This guide explains how to enhance the OCR system to analyze entire bills with
+multiple items and automatically add them as individual expenses or as one 
+grouped expense.
+
+================================================================================
+PART 1: CURRENT OCR IMPLEMENTATION
+================================================================================
+
+FILE: /app/dashboard/ocr/page.tsx
+
+CURRENT FEATURES (Lines 1-450):
+- Single image upload
+- Basic Tesseract.js text extraction
+- Extracts: merchant, total amount, date
+- Saves as ONE single expense
+
+LIMITATIONS:
+- Only extracts total amount, not individual items
+- Doesn't handle itemized receipts
+- Can't break down multi-item bills
+- No line-item detection
+
+================================================================================
+PART 2: ENHANCED OCR SYSTEM - MULTI-ITEM ANALYSIS
+================================================================================
+
+2.1 CREATE NEW OCR SERVICE FILE
+────────────────────────────────────────────────────────────────────────────
+
+FILE TO CREATE: /lib/ocr-service.ts
+
+```typescript
+import Tesseract from 'tesseract.js'
+
+export interface LineItem {
+  description: string
+  quantity: number
+  unitPrice: number
+  totalPrice: number
+  category: string
+}
+
+export interface BillAnalysis {
+  merchant: string
+  date: string
+  totalAmount: number
+  currency: string
+  lineItems: LineItem[]
+  confidence: number
+  rawText: string
+}
+
+// Enhanced OCR function for multi-item bills
+export async function analyzeMultiItemBill(imageUrl: string): Promise<BillAnalysis> {
+  try {
+    // Step 1: Extract text from receipt image
+    const text = await extractTextFromImage(imageUrl)
+    
+    // Step 2: Parse merchant and date
+    const merchant = extractMerchant(text)
+    const date = extractDate(text)
+    
+    // Step 3: Extract line items (enhanced)
+    const lineItems = extractLineItems(text)
+    
+    // Step 4: Extract total amount
+    const totalAmount = extractTotalAmount(text)
+    
+    // Step 5: Detect currency
+    const currency = detectCurrency(text)
+    
+    // Step 6: Auto-categorize each item
+    const categorizedItems = lineItems.map(item => ({
+      ...item,
+      category: categorizeExpense(item.description)
+    }))
+    
+    return {
+      merchant,
+      date,
+      totalAmount,
+      currency,
+      lineItems: categorizedItems,
+      confidence: calculateConfidence(text),
+      rawText: text,
+    }
+  } catch (error) {
+    console.error('Bill analysis error:', error)
+    throw error
+  }
+}
+
+// Extract text from image using Tesseract
+async function extractTextFromImage(imageUrl: string): Promise<string> {
+  const { data: { text } } = await Tesseract.recognize(imageUrl, 'eng', {
+    logger: (m: any) => console.log('[OCR]', m)
+  })
+  return text
+}
+
+// Extract merchant/store name
+function extractMerchant(text: string): string {
+  // Look for common merchant patterns
+  const patterns = [
+    /^([A-Za-z\s&]+?)\s*(?:Receipt|Invoice|Bill|Store)/im,
+    /(?:From|At|Store|Shop):\s*([A-Za-z\s&]+)/i,
+    /^([A-Za-z0-9\s&\.,]+)[\n]/m,
+  ]
+  
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match?.[1]) return match[1].trim()
+  }
+  
+  return 'Unknown Merchant'
+}
+
+// Extract date from receipt
+function extractDate(text: string): string {
+  const datePatterns = [
+    /(\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4})/,
+    /([A-Za-z]+\s+\d{1,2},?\s+\d{4})/,
+    /(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/,
+  ]
+  
+  for (const pattern of datePatterns) {
+    const match = text.match(pattern)
+    if (match?.[1]) return match[1]
+  }
+  
+  return new Date().toISOString().split('T')[0]
+}
+
+// Extract individual line items from bill
+function extractLineItems(text: string): LineItem[] {
+  const items: LineItem[] = []
+  
+  // Pattern 1: Item name with price (common format)
+  // e.g., "Coffee               $4.50" or "Milk 2L        3.99"
+  const linePattern = /^(.+?)\s+(?:x(\d+))?\s*\$?([\d.]+)(?:\s*=\s*\$?([\d.]+))?$/gm
+  
+  let match
+  while ((match = linePattern.exec(text)) !== null) {
+    const description = match[1].trim()
+    const quantity = parseInt(match[2]) || 1
+    const unitPrice = parseFloat(match[3])
+    const totalPrice = parseFloat(match[4]) || (unitPrice * quantity)
+    
+    if (description && unitPrice > 0) {
+      items.push({
+        description,
+        quantity,
+        unitPrice,
+        totalPrice,
+        category: 'Food' // Will be categorized later
+      })
+    }
+  }
+  
+  // Pattern 2: Item on one line, price on next (alternative format)
+  const lines = text.split('\n')
+  for (let i = 0; i < lines.length - 1; i++) {
+    const currentLine = lines[i].trim()
+    const nextLine = lines[i + 1].trim()
+    
+    // If next line is just a price, associate with current line
+    const priceMatch = nextLine.match(/^\$?([\d.]+)$/)
+    if (priceMatch && currentLine.length > 0 && !currentLine.match(/^\d/)) {
+      const item = items.find(it => it.description === currentLine)
+      if (!item) {
+        items.push({
+          description: currentLine,
+          quantity: 1,
+          unitPrice: parseFloat(priceMatch[1]),
+          totalPrice: parseFloat(priceMatch[1]),
+          category: 'Food'
+        })
+      }
+    }
+  }
+  
+  return items
+}
+
+// Extract total amount from receipt
+function extractTotalAmount(text: string): number {
+  const patterns = [
+    /(?:Total|TOTAL|Total Due).*?\$?([\d.]+)/i,
+    /(?:Grand Total|GRAND TOTAL).*?\$?([\d.]+)/i,
+    /\$?([\d.]+)\s*(?=\n\s*$|\n\s*[A-Z])/,
+  ]
+  
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match?.[1]) return parseFloat(match[1])
+  }
+  
+  return 0
+}
+
+// Detect currency from text
+function detectCurrency(text: string): string {
+  if (text.includes('$')) return 'USD'
+  if (text.includes('€')) return 'EUR'
+  if (text.includes('£')) return 'GBP'
+  if (text.includes('¥') || text.includes('CNY')) return 'CNY'
+  if (text.includes('₹') || text.includes('INR')) return 'INR'
+  
+  return 'USD' // Default
+}
+
+// Auto-categorize expenses based on description
+function categorizeExpense(description: string): string {
+  const categories = {
+    Food: ['coffee', 'food', 'lunch', 'dinner', 'breakfast', 'sandwich', 'burger', 'pizza', 'drink', 'beverage'],
+    Transport: ['uber', 'taxi', 'gas', 'fuel', 'parking', 'bus', 'train', 'flight'],
+    Utilities: ['electric', 'water', 'gas', 'internet', 'phone'],
+    Entertainment: ['movie', 'game', 'concert', 'show', 'ticket'],
+    Shopping: ['clothing', 'clothes', 'shoe', 'shirt', 'pants', 'mall'],
+    Healthcare: ['medicine', 'doctor', 'hospital', 'pharmacy', 'health'],
+  }
+  
+  const lower = description.toLowerCase()
+  for (const [category, keywords] of Object.entries(categories)) {
+    if (keywords.some(keyword => lower.includes(keyword))) {
+      return category
+    }
+  }
+  
+  return 'Other'
+}
+
+// Calculate confidence score for extraction
+function calculateConfidence(text: string): number {
+  let score = 100
+  
+  // Deduct for unclear text
+  if (text.includes('[?]') || text.includes('uncertain')) score -= 10
+  if (text.length < 50) score -= 20
+  if (!text.match(/\$/)) score -= 15
+  if (!text.match(/\d{1,2}[-/]\d{1,2}/)) score -= 10
+  
+  return Math.max(score, 30) // Minimum 30% confidence
+}
+```
+
+2.2 MODIFY OCR PAGE TO USE ENHANCED ANALYSIS
+────────────────────────────────────────────────────────────────────────────
+
+FILE: /app/dashboard/ocr/page.tsx
+
+REPLACE: Line 1-50 (imports and initialization)
+```typescript
+'use client'
+
+import { useState } from 'react'
+import { useStore } from '@/lib/store'
+import { analyzeMultiItemBill, BillAnalysis } from '@/lib/ocr-service'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Card } from '@/components/ui/card'
+import { AlertCircle, Upload, CheckCircle } from 'lucide-react'
+import { motion } from 'framer-motion'
+import { toast } from '@/lib/toast'
+```
+
+REPLACE: Line 100-150 (File upload handler)
+```typescript
+const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const file = e.target.files?.[0]
+  if (!file) return
+  
+  setIsProcessing(true)
+  try {
+    // Convert file to base64 URL for Tesseract
+    const reader = new FileReader()
+    reader.onload = async (event) => {
+      const imageUrl = event.target?.result as string
+      setReceiptPreview(imageUrl)
+      
+      // Analyze bill with enhanced OCR
+      const analysis = await analyzeMultiItemBill(imageUrl)
+      setExtractedData(analysis)
+      
+      // Show success message
+      toast('success', `Found ${analysis.lineItems.length} items in bill`)
+    }
+    reader.readAsDataURL(file)
+  } catch (error) {
+    toast('error', 'Failed to analyze bill. Please try again.')
+  } finally {
+    setIsProcessing(false)
+  }
+}
+```
+
+REPLACE: Line 200-250 (Display extracted items)
+```typescript
+// Display extracted line items
+{extractedData?.lineItems.map((item, index) => (
+  <motion.div
+    key={index}
+    initial={{ opacity: 0, y: 10 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ delay: index * 0.05 }}
+    className="flex items-center justify-between p-3 bg-card border border-border rounded-lg"
+  >
+    <div className="flex-1">
+      <p className="font-medium text-sm">{item.description}</p>
+      <p className="text-xs text-muted-foreground">
+        {item.quantity}x @ ${item.unitPrice.toFixed(2)} = ${item.totalPrice.toFixed(2)}
+      </p>
+      <p className="text-xs text-primary">{item.category}</p>
+    </div>
+    <div className="flex gap-2">
+      <input
+        type="checkbox"
+        checked={selectedItems.includes(index)}
+        onChange={() => toggleItem(index)}
+        className="w-4 h-4"
+      />
+      <span className="font-semibold">${item.totalPrice.toFixed(2)}</span>
+    </div>
+  </motion.div>
+))}
+```
+
+================================================================================
+PART 3: ADD TO TODAY EXPENSES FEATURE
+================================================================================
+
+3.1 CREATE CALENDAR DATE PICKER
+────────────────────────────────────────────────────────────────────────────
+
+FILE TO MODIFY: /app/dashboard/add-expense/page.tsx
+
+ADD AT LINE 15:
+```typescript
+import { useState } from 'react'
+import { format } from 'date-fns'
+
+// Add date picker state
+const [selectedDate, setSelectedDate] = useState(new Date())
+
+// Add calendar input
+<input
+  type="date"
+  value={format(selectedDate, 'yyyy-MM-dd')}
+  onChange={(e) => setSelectedDate(new Date(e.target.value))}
+  className="w-full px-3 py-2 border rounded-lg"
+/>
+```
+
+3.2 SAVE EXTRACTED ITEMS AS EXPENSES
+────────────────────────────────────────────────────────────────────────────
+
+FILE: /app/dashboard/ocr/page.tsx
+
+ADD SAVE HANDLER:
+```typescript
+const handleSaveItems = async () => {
+  const addExpense = useStore((state) => state.addExpense)
+  
+  for (const [index, item] of extractedData.lineItems.entries()) {
+    if (selectedItems.includes(index)) {
+      const expense = {
+        id: `${Date.now()}-${index}`,
+        description: item.description,
+        amount: item.totalPrice,
+        category: item.category,
+        date: selectedDate || new Date(),
+        notes: `From receipt: ${extractedData.merchant}`,
+        tags: [extractedData.merchant]
+      }
+      
+      addExpense(expense)
+    }
+  }
+  
+  toast('success', `Added ${selectedItems.length} items to expenses`)
+  router.push('/dashboard/expenses')
+}
+```
+
+================================================================================
+PART 4: MANUAL EXPENSE INPUT WITH CALENDAR
+================================================================================
+
+FILE: /app/dashboard/add-expense/page.tsx
+
+ADD CALENDAR SECTION:
+```typescript
+{/* Calendar Date Picker */}
+<motion.div
+  initial={{ opacity: 0, y: 10 }}
+  animate={{ opacity: 1, y: 0 }}
+  transition={{ delay: 0.15 }}
+>
+  <label className="block text-sm font-semibold mb-2">Expense Date</label>
+  <input
+    type="date"
+    value={format(selectedDate, 'yyyy-MM-dd')}
+    onChange={(e) => setSelectedDate(new Date(e.target.value))}
+    className="w-full px-4 py-2 border border-border rounded-lg bg-card"
+  />
+  <p className="text-xs text-muted-foreground mt-1">
+    Selected: {format(selectedDate, 'EEEE, MMMM d, yyyy')}
+  </p>
+</motion.div>
+
+{/* Quick Date Selectors */}
+<div className="flex gap-2 flex-wrap">
+  <button onClick={() => setSelectedDate(new Date())}>
+    Today
+  </button>
+  <button onClick={() => setSelectedDate(new Date(Date.now() - 86400000))}>
+    Yesterday
+  </button>
+  <button onClick={() => setSelectedDate(new Date(Date.now() - 604800000))}>
+    1 Week Ago
+  </button>
+</div>
+```
+
+================================================================================
+PART 5: FILES TO MODIFY FOR OCR ENHANCEMENT
+================================================================================
+
+Files and Line Numbers:
+
+1. /lib/ocr-service.ts (NEW FILE)
+   - Create new file with multi-item analysis functions
+   - Implement line item extraction
+   - Add auto-categorization
+
+2. /app/dashboard/ocr/page.tsx
+   - Line 1-50: Import enhanced OCR service
+   - Line 100-150: Replace file handler with analyzeMultiItemBill
+   - Line 200-250: Display line items with checkboxes
+   - Line 300-350: Add save items handler
+
+3. /app/dashboard/add-expense/page.tsx
+   - Line 15: Add date picker imports
+   - Line 40-60: Add date state
+   - Line 250-300: Add calendar UI
+   - Line 350-400: Add quick date buttons
+
+4. /components/expense-list.tsx
+   - No changes needed (already shows items correctly)
+
+================================================================================
+PART 6: HOW TO USE ENHANCED OCR
+================================================================================
+
+WORKFLOW:
+
+1. User uploads receipt image in OCR Scanner
+2. System extracts all items from bill
+3. User sees itemized list with:
+   - Item description
+   - Quantity
+   - Unit price
+   - Total price
+   - Auto-detected category
+4. User selects which items to add
+5. User can change date using calendar
+6. User clicks "Save Selected Items"
+7. Each item becomes separate expense in "Today Expenses"
+8. User can view all items in Expenses list
+
+CHATBOT INTEGRATION:
+
+When user says to chatbot:
+"Add my coffee receipt" → OCR analyzes, chatbot adds items
+"Create expense for lunch at 2 PM" → Chatbot creates with time
+"What did I spend on food today?" → Chatbot queries expenses by category
+
+================================================================================
+END OF OCR ENHANCEMENT GUIDE
+================================================================================

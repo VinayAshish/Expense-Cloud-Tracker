@@ -1,0 +1,743 @@
+================================================================================
+LLM TRAINING & CHATBOT INTEGRATION GUIDE
+================================================================================
+
+This guide explains how to train a custom LLM for the Expense Tracker chatbot
+and integrate it to understand expense-related commands and perform actions.
+
+================================================================================
+PART 1: UNDERSTANDING THE CHATBOT CURRENT STATE
+================================================================================
+
+FILE: /app/dashboard/chatbot/page.tsx
+
+CURRENT IMPLEMENTATION (Lines 1-500):
+- Basic UI with message bubbles
+- No actual LLM integration
+- Pre-configured sample responses
+- Local message history
+
+CURRENT FLOW:
+1. User sends message
+2. System matches predefined patterns
+3. Returns hardcoded response
+4. No real AI processing
+
+================================================================================
+PART 2: CHATBOT INTENT RECOGNITION SYSTEM
+================================================================================
+
+2.1 CREATE INTENT CLASSIFICATION SERVICE
+────────────────────────────────────────────────────────────────────────────
+
+FILE TO CREATE: /lib/chatbot-service.ts
+
+```typescript
+import { Expense } from '@/lib/store'
+
+export interface ChatIntent {
+  type: 'add_expense' | 'view_expenses' | 'get_budget' | 'ocr_scan' | 'query_data' | 'help'
+  confidence: number
+  parameters: {
+    amount?: number
+    category?: string
+    description?: string
+    date?: Date
+    items?: string[]
+  }
+}
+
+export interface ChatResponse {
+  message: string
+  action?: string
+  data?: any
+  suggestions?: string[]
+}
+
+// Intent patterns for training
+const INTENT_PATTERNS = {
+  add_expense: {
+    patterns: [
+      /add.*expense/i,
+      /i spent/i,
+      /bought/i,
+      /purchase/i,
+      /charged/i,
+      /cost me/i,
+    ],
+    examples: [
+      'Add expense: coffee $5',
+      'I spent $20 on lunch',
+      'Bought groceries for $50',
+      'Charged $100 for flight',
+    ]
+  },
+  view_expenses: {
+    patterns: [
+      /show.*expense/i,
+      /list.*expense/i,
+      /what.*spent/i,
+      /view.*transaction/i,
+      /my expenses/i,
+    ],
+    examples: [
+      'Show my expenses',
+      'List today expenses',
+      'What did I spend this week?',
+      'View all transactions',
+    ]
+  },
+  get_budget: {
+    patterns: [
+      /budget/i,
+      /limit/i,
+      /spending.*limit/i,
+      /how much.*left/i,
+    ],
+    examples: [
+      'What is my budget?',
+      'How much budget left?',
+      'Show spending limit',
+      'Budget for food?',
+    ]
+  },
+  ocr_scan: {
+    patterns: [
+      /scan.*receipt/i,
+      /upload.*bill/i,
+      /analyze.*receipt/i,
+      /extract.*receipt/i,
+    ],
+    examples: [
+      'Scan my receipt',
+      'Upload a bill',
+      'Analyze this receipt',
+      'Extract receipt data',
+    ]
+  },
+  query_data: {
+    patterns: [
+      /how much.*spent/i,
+      /total.*spending/i,
+      /category.*spending/i,
+      /most.*spent/i,
+    ],
+    examples: [
+      'How much did I spend on food?',
+      'Total spending this month?',
+      'What category costs most?',
+      'Highest expense this week?',
+    ]
+  }
+}
+
+// Classify user message into intent
+export function classifyIntent(userMessage: string): ChatIntent {
+  let bestMatch: {
+    type: string
+    confidence: number
+  } = { type: 'help', confidence: 0 }
+  
+  for (const [intentType, { patterns }] of Object.entries(INTENT_PATTERNS)) {
+    for (const pattern of patterns) {
+      if (pattern.test(userMessage)) {
+        // Calculate confidence based on exact match
+        if (bestMatch.confidence < 0.9) {
+          bestMatch = { type: intentType, confidence: 0.9 }
+        }
+      }
+    }
+  }
+  
+  // Extract parameters from message
+  const parameters = extractParameters(userMessage, bestMatch.type)
+  
+  return {
+    type: bestMatch.type as ChatIntent['type'],
+    confidence: bestMatch.confidence,
+    parameters,
+  }
+}
+
+// Extract parameters from user message
+function extractParameters(message: string, intentType: string) {
+  const params: any = {}
+  
+  // Extract amount ($XX or XX dollars)
+  const amountMatch = message.match(/\$(\d+(?:\.\d{2})?)|(\d+(?:\.\d{2})?)\s*(?:dollars|bucks|rupees)/i)
+  if (amountMatch) {
+    params.amount = parseFloat(amountMatch[1] || amountMatch[2])
+  }
+  
+  // Extract category
+  const categories = ['food', 'transport', 'utilities', 'entertainment', 'shopping', 'healthcare']
+  for (const cat of categories) {
+    if (message.toLowerCase().includes(cat)) {
+      params.category = cat.charAt(0).toUpperCase() + cat.slice(1)
+      break
+    }
+  }
+  
+  // Extract description
+  const descMatch = message.match(/(?:for|on|about)\s+([^$\d]+)/i)
+  if (descMatch) {
+    params.description = descMatch[1].trim()
+  }
+  
+  // Extract date references
+  if (message.toLowerCase().includes('today')) {
+    params.date = new Date()
+  } else if (message.toLowerCase().includes('yesterday')) {
+    params.date = new Date(Date.now() - 86400000)
+  }
+  
+  return params
+}
+
+// Generate response based on intent
+export function generateChatResponse(
+  intent: ChatIntent,
+  expenses: Expense[],
+  storeData: any
+): ChatResponse {
+  switch (intent.type) {
+    case 'add_expense':
+      return {
+        message: `I can help you add an expense. ${
+          intent.parameters.amount 
+            ? `You mentioned $${intent.parameters.amount}${
+                intent.parameters.description 
+                  ? ` for ${intent.parameters.description}` 
+                  : ''
+              }.`
+            : 'Could you tell me the amount?'
+        }`,
+        action: 'add_expense',
+        data: intent.parameters,
+        suggestions: [
+          'Add this to my expenses',
+          'Let me enter details manually',
+          'Scan a receipt instead',
+        ]
+      }
+    
+    case 'view_expenses':
+      return {
+        message: `You have ${expenses.length} expenses. Total: $${expenses.reduce((sum, e) => sum + e.amount, 0).toFixed(2)}`,
+        action: 'view_expenses',
+        data: { expenses: expenses.slice(0, 5) },
+        suggestions: [
+          'Show all expenses',
+          'Filter by category',
+          'Export as CSV',
+        ]
+      }
+    
+    case 'get_budget':
+      return {
+        message: 'I can help you check your budget status.',
+        action: 'get_budget',
+        suggestions: [
+          'Show total budget',
+          'Budget by category',
+          'Set new budget',
+        ]
+      }
+    
+    case 'ocr_scan':
+      return {
+        message: 'I can scan receipts and extract expenses. Upload an image of your bill.',
+        action: 'ocr_scan',
+        suggestions: [
+          'Upload receipt',
+          'Analyze existing image',
+          'Manual entry instead',
+        ]
+      }
+    
+    case 'query_data':
+      const categoryFilter = intent.parameters.category?.toLowerCase()
+      const filtered = categoryFilter 
+        ? expenses.filter(e => e.category.toLowerCase() === categoryFilter)
+        : expenses
+      const total = filtered.reduce((sum, e) => sum + e.amount, 0)
+      
+      return {
+        message: `${intent.parameters.category ? `For ${intent.parameters.category}: ` : ''}Total: $${total.toFixed(2)} across ${filtered.length} expenses.`,
+        action: 'query_data',
+        data: filtered,
+        suggestions: [
+          'Show breakdown',
+          'Compare with last month',
+          'Spending trends',
+        ]
+      }
+    
+    default:
+      return {
+        message: 'I can help you manage expenses! Try asking to add, view, or analyze expenses.',
+        suggestions: [
+          'Add an expense',
+          'View my expenses',
+          'Scan a receipt',
+          'Check my budget',
+        ]
+      }
+  }
+}
+```
+
+================================================================================
+PART 3: INTEGRATING LLM (OPENAI, CLAUDE, GROQ)
+================================================================================
+
+3.1 OPTION A: USING OPENAI API
+────────────────────────────────────────────────────────────────────────────
+
+FILE TO CREATE: /lib/llm-openai.ts
+
+```typescript
+import OpenAI from 'openai'
+
+const openai = new OpenAI({
+  apiKey: process.env.NEXT_PUBLIC_OPENAI_API_KEY,
+})
+
+const SYSTEM_PROMPT = `You are an expense tracking assistant. You help users:
+1. Add and manage expenses
+2. View spending summaries
+3. Analyze bills with OCR
+4. Set and track budgets
+5. Provide spending insights
+
+Current user expenses data will be provided in context.
+Always be helpful, concise, and suggest relevant actions.`
+
+export async function getChatResponseFromOpenAI(
+  userMessage: string,
+  conversationHistory: Array<{ role: 'user' | 'assistant', content: string }>,
+  expenseContext: string
+): Promise<string> {
+  try {
+    const messages = [
+      {
+        role: 'system' as const,
+        content: SYSTEM_PROMPT + '\n\nUser Context:\n' + expenseContext,
+      },
+      ...conversationHistory,
+      {
+        role: 'user' as const,
+        content: userMessage,
+      },
+    ]
+    
+    const response = await openai.chat.completions.create({
+      model: 'gpt-3.5-turbo',
+      messages,
+      temperature: 0.7,
+      max_tokens: 500,
+    })
+    
+    return response.choices[0]?.message?.content || 'Unable to process message'
+  } catch (error) {
+    console.error('OpenAI API error:', error)
+    throw error
+  }
+}
+```
+
+3.2 OPTION B: USING ANTHROPIC CLAUDE
+────────────────────────────────────────────────────────────────────────────
+
+FILE TO CREATE: /lib/llm-claude.ts
+
+```typescript
+import Anthropic from '@anthropic-ai/sdk'
+
+const client = new Anthropic({
+  apiKey: process.env.NEXT_PUBLIC_ANTHROPIC_API_KEY,
+})
+
+const SYSTEM_PROMPT = `You are an expense tracking assistant...`
+
+export async function getChatResponseFromClaude(
+  userMessage: string,
+  conversationHistory: Array<{ role: 'user' | 'assistant', content: string }>,
+  expenseContext: string
+): Promise<string> {
+  try {
+    const response = await client.messages.create({
+      model: 'claude-3-sonnet-20240229',
+      max_tokens: 500,
+      system: SYSTEM_PROMPT + '\n\nUser Context:\n' + expenseContext,
+      messages: [
+        ...conversationHistory,
+        {
+          role: 'user',
+          content: userMessage,
+        },
+      ],
+    })
+    
+    return response.content[0]?.type === 'text' 
+      ? response.content[0].text 
+      : 'Unable to process message'
+  } catch (error) {
+    console.error('Claude API error:', error)
+    throw error
+  }
+}
+```
+
+3.3 OPTION C: USING GROQ (Fast, Free)
+────────────────────────────────────────────────────────────────────────────
+
+FILE TO CREATE: /lib/llm-groq.ts
+
+```typescript
+import Groq from 'groq-sdk'
+
+const groq = new Groq({
+  apiKey: process.env.NEXT_PUBLIC_GROQ_API_KEY,
+})
+
+export async function getChatResponseFromGroq(
+  userMessage: string,
+  conversationHistory: Array<{ role: 'user' | 'assistant', content: string }>,
+  expenseContext: string
+): Promise<string> {
+  try {
+    const response = await groq.chat.completions.create({
+      messages: [
+        {
+          role: 'system',
+          content: SYSTEM_PROMPT + '\n\nUser Context:\n' + expenseContext,
+        },
+        ...conversationHistory,
+        {
+          role: 'user',
+          content: userMessage,
+        },
+      ],
+      model: 'mixtral-8x7b-32768', // Fast and free
+      temperature: 0.7,
+      max_tokens: 500,
+    })
+    
+    return response.choices[0]?.message?.content || 'Unable to process message'
+  } catch (error) {
+    console.error('Groq API error:', error)
+    throw error
+  }
+}
+```
+
+================================================================================
+PART 4: TRAINING THE CHATBOT
+================================================================================
+
+4.1 FINE-TUNING APPROACH
+────────────────────────────────────────────────────────────────────────────
+
+STEP 1: Create Training Data
+
+Create file: /data/chatbot-training-data.json
+
+```json
+{
+  "conversations": [
+    {
+      "user": "Add expense: coffee $5",
+      "assistant": "I'll add a $5 coffee expense for you. Is it for today?",
+      "intent": "add_expense",
+      "parameters": {
+        "amount": 5,
+        "description": "coffee"
+      }
+    },
+    {
+      "user": "I spent $50 on groceries",
+      "assistant": "Got it! Adding $50 grocery expense. Would you like to categorize it as Food?",
+      "intent": "add_expense",
+      "parameters": {
+        "amount": 50,
+        "category": "Food",
+        "description": "groceries"
+      }
+    },
+    {
+      "user": "What did I spend on food this week?",
+      "assistant": "You spent $125.50 on food this week across 8 transactions.",
+      "intent": "query_data",
+      "parameters": {
+        "category": "Food",
+        "timeframe": "week"
+      }
+    },
+    {
+      "user": "Scan this receipt",
+      "assistant": "I'll analyze your receipt. Upload an image and I'll extract the items.",
+      "intent": "ocr_scan"
+    },
+    {
+      "user": "How much budget do I have left?",
+      "assistant": "You have $450 remaining in your monthly budget. You've spent $550 so far.",
+      "intent": "get_budget"
+    }
+  ],
+  "entities": {
+    "amounts": ["$5", "$50", "$125.50", "$450", "$550"],
+    "categories": ["Food", "Transport", "Entertainment", "Shopping", "Healthcare", "Utilities"],
+    "actions": ["add", "view", "analyze", "scan", "check", "show"]
+  }
+}
+```
+
+STEP 2: Use OpenAI Fine-tuning API
+
+```bash
+# Prepare training data in JSONL format
+# Each line: {"messages": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]}
+
+# Upload to OpenAI
+openai api fine_tunes.create \
+  -t training-data.jsonl \
+  -m gpt-3.5-turbo
+
+# Monitor fine-tuning
+openai api fine_tunes.follow -i ft-xxxx
+```
+
+4.2 CUSTOM TRAINING WITHOUT FINE-TUNING
+────────────────────────────────────────────────────────────────────────────
+
+FILE TO CREATE: /lib/chatbot-trainer.ts
+
+```typescript
+// In-memory training data
+const trainingExamples = [
+  {
+    input: 'add expense',
+    intent: 'add_expense',
+    confidence: 0.95,
+  },
+  {
+    input: 'what did i spend',
+    intent: 'query_data',
+    confidence: 0.9,
+  },
+  {
+    input: 'scan receipt',
+    intent: 'ocr_scan',
+    confidence: 0.95,
+  },
+]
+
+// Improve intent detection with training data
+export function improvedIntentClassification(userMessage: string): {
+  intent: string
+  confidence: number
+} {
+  let bestMatch = { intent: 'help', confidence: 0 }
+  
+  for (const example of trainingExamples) {
+    const similarity = calculateSimilarity(userMessage, example.input)
+    if (similarity > bestMatch.confidence) {
+      bestMatch = {
+        intent: example.intent,
+        confidence: similarity,
+      }
+    }
+  }
+  
+  return bestMatch
+}
+
+function calculateSimilarity(str1: string, str2: string): number {
+  const words1 = str1.toLowerCase().split(' ')
+  const words2 = str2.toLowerCase().split(' ')
+  
+  let matches = 0
+  for (const word of words1) {
+    if (words2.includes(word)) matches++
+  }
+  
+  return matches / Math.max(words1.length, words2.length)
+}
+
+// Add new training examples dynamically
+export function addTrainingExample(input: string, intent: string) {
+  trainingExamples.push({
+    input: input.toLowerCase(),
+    intent,
+    confidence: 0.8,
+  })
+}
+```
+
+================================================================================
+PART 5: CHATBOT COMMANDS & INTEGRATIONS
+================================================================================
+
+5.1 EXPENSE MANAGEMENT COMMANDS
+────────────────────────────────────────────────────────────────────────────
+
+COMMAND: Add Expense
+INPUT: "Add $50 coffee expense"
+RESPONSE: Adds expense immediately, asks for confirmation
+
+COMMAND: View Expenses
+INPUT: "Show my expenses"
+RESPONSE: Lists recent expenses with totals
+
+COMMAND: Analyze Bill
+INPUT: "Analyze this receipt" + image
+RESPONSE: Extracts items, asks which to add
+
+COMMAND: Budget Check
+INPUT: "What's my budget?"
+RESPONSE: Shows budget status and remaining amount
+
+COMMAND: Spending Insights
+INPUT: "Where do I spend most?"
+RESPONSE: Analyzes spending patterns, shows top categories
+
+5.2 CHATBOT ACTIONS (Store Integration)
+────────────────────────────────────────────────────────────────────────────
+
+FILE TO MODIFY: /app/dashboard/chatbot/page.tsx
+
+ADD HANDLER FUNCTIONS:
+
+```typescript
+import { useStore } from '@/lib/store'
+import { classifyIntent, generateChatResponse } from '@/lib/chatbot-service'
+
+export default function ChatbotPage() {
+  const expenses = useStore((state) => state.expenses)
+  const addExpense = useStore((state) => state.addExpense)
+  const budgets = useStore((state) => state.budgets)
+  
+  const handleChatbotAction = async (intent: string, parameters: any) => {
+    switch (intent) {
+      case 'add_expense':
+        if (parameters.amount && parameters.description) {
+          addExpense({
+            id: Date.now().toString(),
+            amount: parameters.amount,
+            description: parameters.description,
+            category: parameters.category || 'Other',
+            date: parameters.date || new Date(),
+            notes: 'Added via chatbot',
+          })
+        }
+        break
+      
+      case 'view_expenses':
+        return expenses
+      
+      case 'query_data':
+        return expenses.filter(e => 
+          e.category === parameters.category
+        )
+      
+      case 'ocr_scan':
+        // Trigger OCR modal
+        break
+    }
+  }
+  
+  const handleSendMessage = async (userMessage: string) => {
+    const intent = classifyIntent(userMessage)
+    const response = generateChatResponse(intent, expenses, budgets)
+    
+    // Execute action if needed
+    if (response.action) {
+      await handleChatbotAction(response.action, intent.parameters)
+    }
+    
+    return response
+  }
+}
+```
+
+================================================================================
+PART 6: ENVIRONMENT VARIABLES FOR LLM
+================================================================================
+
+FILE: .env.local
+
+Add these for your chosen LLM provider:
+
+```
+# OpenAI
+NEXT_PUBLIC_OPENAI_API_KEY=sk-xxxxxxxxxxxxx
+
+# Anthropic Claude
+NEXT_PUBLIC_ANTHROPIC_API_KEY=sk-ant-xxxxxxxxxxxxx
+
+# Groq (Free)
+NEXT_PUBLIC_GROQ_API_KEY=gsk_xxxxxxxxxxxxx
+
+# Your preferred LLM choice
+NEXT_PUBLIC_LLM_PROVIDER=openai  # or 'claude' or 'groq'
+```
+
+================================================================================
+PART 7: FILES TO MODIFY FOR LLM INTEGRATION
+================================================================================
+
+1. /lib/chatbot-service.ts (NEW)
+   - Intent classification
+   - Parameter extraction
+   - Response generation
+
+2. /lib/llm-openai.ts (NEW) or
+   /lib/llm-claude.ts (NEW) or
+   /lib/llm-groq.ts (NEW)
+   - Choose one LLM provider
+   - API integration
+   - Message processing
+
+3. /lib/chatbot-trainer.ts (NEW)
+   - Training data management
+   - Similarity calculation
+   - Example management
+
+4. /app/dashboard/chatbot/page.tsx
+   - Replace hardcoded responses with intent-based system
+   - Add LLM API calls
+   - Add action handlers for expenses
+
+5. .env.local
+   - Add LLM API keys
+   - Set preferred provider
+
+================================================================================
+PART 8: HOW TO TRAIN YOUR LLM
+================================================================================
+
+METHOD 1: OpenAI Fine-tuning
+1. Create training data in JSONL format
+2. Upload to OpenAI using CLI or API
+3. Fine-tune gpt-3.5-turbo on expense tracking tasks
+4. Use fine-tuned model in production
+
+METHOD 2: Local Training (Groq or Claude)
+1. Create training examples in chatbot-service.ts
+2. Store examples in database
+3. Improve similarity matching over time
+4. Add new examples as users interact
+
+METHOD 3: Custom Training Loop
+1. Collect user interactions
+2. Label intents manually
+3. Retrain classification model
+4. Deploy improved version
+
+RECOMMENDED APPROACH:
+Use Groq (free, fast) with custom training examples for cost-effective solution.
+
+================================================================================
+END OF LLM TRAINING GUIDE
+================================================================================
